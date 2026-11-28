@@ -1,14 +1,14 @@
 import csv
 import os
 from io import StringIO
+from pathlib import Path
 
+import jmespath
 import requests
 from selenium.webdriver.common.options import PageLoadStrategy
 
 import json
 import time
-
-import settings
 
 from selenium import webdriver
 from selenium.webdriver import FirefoxProfile
@@ -18,6 +18,8 @@ from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.firefox.service import Service as FirefoxService
 from selenium.webdriver.firefox.options import Options as FirefoxOptions
 from webdriver_manager.firefox import GeckoDriverManager
+import twitter_utils as utils
+from twitter_utils import Post
 
 # --- Configuration ---
 SEARCH_QUERY = "\"171129\" fromis_9"  # The text you want to search for
@@ -52,8 +54,8 @@ def setup_driver():
 def search_twitter(driver, query):
     """Navigates to the Twitter search results page."""
     # encoded_query = quote_plus(query)
-    # search_url = f"https://twitter.com/search?q={encoded_query}&src=typed_query&f=live"  # f=live for latest tweets
-    search_url = query
+    search_url = f"https://twitter.com/search?q={query}&src=typed_query&f=live"  # f=live for latest tweets
+    # search_url = query
     print(f"Navigating to search URL: {search_url}")
     driver.get(search_url)
 
@@ -80,13 +82,11 @@ def search_twitter(driver, query):
 def parse_search(driver, out_name, search):
     found_tweets = {}  # Use a dictionary with tweet ID as key to store unique tweets
 
-    success = search_twitter(driver, search)
+    search_twitter(driver, search)
+
     time.sleep(SCROLL_PAUSE_TIME)  # Allow initial content to load
 
-    last_scroll_height = driver.execute_script("return document.body.scrollHeight")
-
-    # Inside your main scrolling loop:
-    # ... (scroll down logic) ...
+    driver.execute_script("return document.body.scrollHeight")
     time.sleep(SCROLL_PAUSE_TIME)
 
     with open("scroll.js", "r") as f:
@@ -101,104 +101,84 @@ def parse_search(driver, out_name, search):
         if finished:
             break
 
+        # print(data)
+
         if last_size != len(data):
             print('NEW DATA', len(data))
             last_size = len(data)
 
         time.sleep(1)
 
-    with open(f'json/events/{out_name}.json', 'w', encoding='utf-8') as out_file:
+    out_path = Path(f'json/searches/{out_name}.json')
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(out_path, 'w', encoding='utf-8') as out_file:
         data = driver.execute_script("return window.interceptedTwitterData;")
         json.dump(data, out_file, indent=2)
-    # print(json.dumps(data))
 
-def get_tsv():
-    url = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vRPT5wfb1Eh7r7RqGXJNtXeUhbAlokMvIiZdB6PdAQZoRb4JkwCy5Lw4XylvAwnsr7lmVbqPdPrVsMO/pub?gid=1556948653&single=true&output=tsv'
-    response = requests.get(url)
-    response.encoding = 'utf-8'
-    tsv_data = response.text
-
-    out = []
-
-    reader = csv.reader(StringIO(tsv_data), delimiter='\t')
-
-    headers = next(reader)
-    for row in reader:
-        elem = {}
-        for i, h in enumerate(headers):
-            elem[h] = row[i]
-        # print(elem)
-        out.append(elem)
-    return out
-
-
-member_dict = {
-    'SR': '이새롬',
-    'HY': '송하영',
-    'GY': '장규리',
-    'JW': '박지원',
-    'JS': '노지선',
-    'SY': '이서연',
-    'CY': '이채영',
-    'NG': '이나경',
-    'JH': '백지헌'
-}
-
-def generate_json():
-    print('Get rows')
-    rows = get_tsv()
-    # count = 0
-
-    print('Setup Driver')
-    driver = setup_driver()
-
-    print('Begin Search')
-    for r in rows:
-        date = r['Date']
-
-        if len(date) == 0:
-            continue
-
-        if int(date) > settings.DATE_CUTOFF:
-            continue
-
-        # continue
-
-
-        # link = f'https://x.com/search?q=%22{date}%22%20%23fromis_9'
-        # print('Parsing', date)
-
-        alt_searches = []
-        member = r.get('Member', '')
-        if member != '':
-            members = member.split(',')
-            for m in members:
-                name = m.strip()
-                link = f'https://x.com/search?q="{date}"%20OR%20"{date}"%20%23{member_dict[name]}&f=live'
-                file_name = f'{date}.{m}'
-                run_search(driver, link, file_name)
-                # alt_searches.append((alt, m))
-                # time.sleep(60)
-        else:
-            run_search(driver, r['Twitter'] + '&f=live', date)
-            # time.sleep(60)
-
-        # if count >= 100:
-        #     break
-    print('End Search')
-    driver.quit()
-
-    # driver.quit()
-def run_search(driver, link, file_name):
-    if os.path.exists(f'json/events/{file_name}.json'):
+def run_search(link, file_name):
+    out_path = Path(f'json/searches/{file_name}.json')
+    if out_path.exists():
         return
 
-    print('Parsing', file_name, link)
+    driver = setup_driver()
     parse_search(driver, file_name, link)
-    time.sleep(60)
+
+    driver.quit()
+
+def download_file(file_name):
+    out_dir = Path(f'media/searches/{file_name}')
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    with open(f'json/searches/{file_name}.json') as f:
+        data = json.load(f)
+        for d in data:
+            print(d)
+
+            if not utils.is_tweet(d):
+                continue
+
+            post = Post(d)
+
+
+            # legacy = jmespath.search('item.itemContent.tweet_results.result.legacy', d)
+            # print(legacy)
+            # if not legacy:
+            #     print('SKIPPING UNKNOWN TYPE')
+            #     continue
+            #
+            # post = utils.make_post_from_legacy(legacy)
+            print(post.date)
+            # print(post.get_images())
+
+            for i, img in enumerate(post.get_images()):
+                # image_id = img['id_str']
+                image_url = img['media_url_https']
+                image_ext = utils.get_img_ext(image_url)
+                image_url = image_url + f'?format={image_ext}&name=orig'
+                image_path = f'{out_dir}/{post.date.strftime("%y%m%d")}-{post.author}-{post.post_id}-{i}.{image_ext}'
+                # print(i, image_url, image_path)
+                utils.download_file(image_url, image_path, post.date)
+
+            for i, vid in enumerate(post.get_videos()):
+                print(vid)
+
+                if 'yout' in post.full_text:
+                    print('Found youtube video preview', post.link)
+                    continue
+
+                vid_url = utils.get_video_url(vid)
+                if vid_url:
+                    video_ext = utils.get_video_ext(vid_url)
+                    vid_path = f'{out_dir}/{post.date.strftime("%y%m%d")}-{post.author}-{post.post_id}-{i}.{video_ext}'
+
+                    if os.path.exists(vid_path):
+                        continue
+
+                    utils.download_file(vid_url, vid_path, post.date, 10, True)
 
 
 # --- Main Script ---
 if __name__ == "__main__":
-    # print('Starting')
-    generate_json()
+    name = 'KCON_official'
+    run_search('(%23fromis_9)%20(from%3AKCON_official)', name)
+    download_file(name)

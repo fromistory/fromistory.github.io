@@ -1,4 +1,20 @@
 document.addEventListener("DOMContentLoaded", function () {
+    var toggle = document.querySelector('[data-md-toggle="drawer"]');
+    if (toggle) {
+        toggle.addEventListener("change", function () {
+          if (this.checked) {
+            // Small delay to let the drawer animate open
+            setTimeout(function () {
+                var activeLink = document.querySelector(".md-nav__item .md-nav__item--active");
+                if (activeLink)
+                {
+                    activeLink.scrollIntoViewIfNeeded(true);
+                }
+            }, 50);
+          }
+        });
+    }
+
     // Select all headers you want to be collapsible
     document.querySelectorAll("h2, h3, h4").forEach(header => {
         // Add a class for CSS styling and to identify them

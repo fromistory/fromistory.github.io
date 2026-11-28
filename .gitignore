@@ -7,8 +7,10 @@ docs/events/
 posts/
 json/
 json2/
+json-backup-temp/
 json-test
 channels
 downloaded.txt
 failed.txt
 authors.txt
+authors2.txt

@@ -1,19 +1,24 @@
-from pathlib import Path
-
 import json
 import os
 import shutil
-import re
 from datetime import datetime
-from zoneinfo import ZoneInfo
-from twitter_utils import *
-import pandas as pd
+from itertools import islice
+from pathlib import Path
+
+from scripts.twitter.post2 import Post2
+import scripts.twitter.twitter_utils as utils
+from scripts.twitter.post_store import PostStore
 
 # root_dir = 'json-test'
+
+TEST_GEN = False
+TEST_DATES = []
 
 weird_types = set()
 
 era_dates = [
+    [260721, "Glow ME"],
+    [260401, "LIKE YOU BETTER (Japanese ver.)"],
     [250625, "From Our 20's"],
     [240812, 'Supersonic'],
     [230518, 'Unlock My World'],
@@ -105,11 +110,11 @@ def make_video_md(url, thumb_path, content_type):
 """
 
 
-def make_media_md(post):
+def make_media_md(post: Post2):
     elems = []
 
     for img in post.get_images():
-        image_url = img['media_url_https']
+        image_url = img.media_url_https
         elems.append(make_image_md(image_url))
 
     # if len(post.get_videos()) > 1:
@@ -118,10 +123,10 @@ def make_media_md(post):
     #     print(post.author)
 
     for vid in post.get_videos():
-        if video_url := get_video_url(vid):
-            elems.append(make_video_md(video_url, vid['media_url_https'], 'video/mp4'))
+        if video_url := vid.get_best_video_url():
+            elems.append(make_video_md(video_url, vid.media_url_https, 'video/mp4'))
         else:
-            elems.append(vid['media_url_https'])
+            elems.append(vid.media_url_https)
 
 
     # print('Generating media for', data)
@@ -156,7 +161,7 @@ def make_media_md(post):
     # return '\n'.join(elems)
 
 
-def make_post_md(post: Post):
+def make_post_md(post: Post2):
     # tags = get_tags(post.data)
     # tags_md = '\n'.join(['  - ' + t.removeprefix('#') for t in tags])
 
@@ -175,7 +180,7 @@ def make_post_md(post: Post):
 
     post_text_and_link = f"""
 <div class="post-text-container" markdown="1">
-{post.full_text}
+{post.formatted_text()}
 </div>
 """
 
@@ -240,7 +245,7 @@ def make_yt_events_md(data):
     # return '\n'.join(mds)
 
 
-def make_event(event_date, posts: list[Post], events_dict, yt_data):
+def make_event(event_date, posts: list[Post2], events_dict, yt_data):
     # filter the posts
     authors = set([p.author for p in posts])
     def is_valid_post(p):
@@ -248,13 +253,13 @@ def make_event(event_date, posts: list[Post], events_dict, yt_data):
             if a == p.author:
                 continue
 
-            if a == 'realfromis_9':
-                continue
-
-            if a in p.full_text:
-                # print('Skipping retweet', event_date, p.author, a)
-                # print(p.full_text, '\n')
-                return False
+            # if a == 'realfromis_9':
+            #     continue
+            #
+            # if a in p.formatted_text():
+            #     # print('Skipping retweet', event_date, p.author, a)
+            #     # print(p.full_text, '\n')
+            #     return False
 
         # print(p.event_date)
         # if int(p.event_date) != 231013:
@@ -278,21 +283,21 @@ hide:
   - navigation
 ---
 
-# {event_date} {eng_date_name}
+# {event_date}
 """
 
     has_alt = False
     for e in events:
         event_name = e['Eng Name']
         if kor := e.get('Kor Name'):
-            event_name += f' ({kor})'
+            event_name += f' {kor}'
         out += f'**{event_name}**\n\n'
 
         twi_search = e['Twitter']
         if members := e.get('Member'):
             kr_members = [member_dict[m.strip()] for m in members.split(',')]
             if len(kr_members) == 1:
-                twi_search = f'https://x.com/search?q="{event_date}"%20OR%20"{event_date}"%20%23{kr_members[0]}'
+                twi_search = f'https://x.com/search?q="{event_date}" OR "20{event_date}"%20%23{kr_members[0]}'
 
         if alt := e.get('Alt 1'):
             print('Found alt?', alt)
@@ -389,6 +394,61 @@ hide:
     with open(out_path, 'w', encoding='utf-8') as txt:
         txt.writelines(out)
 
+def format_event_chips(date_str, event_pairs):
+    """
+    event_pairs: list of tuples -> [("Eng Name", "Kor Name"), ...]
+    Click hitboxes are restricted only to the date text and individual chips.
+    """
+    target_url = f"./{date_str}"
+
+    # 1. Date link (inline-block so hitbox hugs the text only)
+    date_link = (
+        f'<div style="margin-bottom: 8px;">'
+        f'  <a href="{target_url}" style="'
+        f'    text-decoration: none; '
+        f'    font-weight: 700; '
+        f'    font-size: 1.05rem; '
+        f'    display: inline-block;'
+        f'  ">{date_str}</a>'
+        f'</div>'
+    )
+
+    # 2. Individual chip links (hitbox hugs each chip)
+    chips_html = []
+    for eng, kor in event_pairs:
+        chip = (
+            f'<a href="{target_url}" style="'
+            f'  text-decoration: none; '
+            f'  color: inherit; '
+            f'  display: inline-flex; '
+            f'  flex-direction: column; '
+            f'  gap: 2px; '
+            f'  padding: 6px 12px; '
+            f'  background: rgba(127, 127, 127, 0.08); '
+            f'  border: 1px solid rgba(127, 127, 127, 0.2); '
+            f'  border-radius: 8px; '
+            f'  font-size: 0.75rem; '
+            f'  line-height: 1.3;'
+            f'">'
+            f'  <span style="font-weight: 500;">{eng}</span>'
+            f'  <span style="opacity: 0.7;">{kor}</span>'
+            f'</a>'
+        )
+        chips_html.append(chip)
+
+    # 3. Flex container holding the chips
+    chips_wrapper = (
+        f'<div style="display: flex; flex-wrap: wrap; gap: 8px;">'
+        f'{"".join(chips_html)}'
+        f'</div>'
+    )
+
+    # 4. Plain div container (no outer link)
+    cell_html = f'<div>{date_link}{chips_wrapper}</div>'
+
+    # Flatten to single line for Markdown table compatibility
+    return cell_html.replace("\n", " ")
+
 def make_index(events, events_dict):
     sorted_events = sorted(events)
 
@@ -450,8 +510,11 @@ search:
         # link_markdown = f"[**{e}** {eng_date_name}](./{e}){{ loading=lazy }}"
         link_markdown = f"[**{e}**<br>{eng_date_name}<br>{kor_date_name}](./{e})"
 
+        event_pairs = get_event_pairs_for_date(e, events_dict)
+        cell_markdown = format_event_chips(e, event_pairs)
+
         # 4. Add a new row to the table for this event
-        out += f"| {image_html} | {link_markdown} |\n"
+        out += f"| {image_html} | {cell_markdown} |\n"
 
     with open('docs/events/index.md', 'w', encoding='utf-8') as txt:
         txt.writelines(out)
@@ -472,6 +535,23 @@ def get_date_name(date, events_dict):
     else:
         print('ERROR failed to find event name for', date)
         return 'Unknown Event', 'Unknown Event'
+
+def get_event_pairs_for_date(date, events_dict):
+    """
+    Returns a list of (eng_name, kor_name) tuples for the given date.
+    Example: [('Hanyang University...', '한양대학교...'), ('Kyung Hee...', '경희대학교...')]
+    """
+    if events := events_dict.get(date):
+        pairs = []
+        for e in events:
+            eng = e.get('Eng Name', 'Unknown Event')
+            # Fallback to English name if Korean name is missing or empty
+            kor = e.get('Kor Name') or eng
+            pairs.append((eng, kor))
+        return pairs
+    else:
+        print('ERROR failed to find event name for', date)
+        return [('Unknown Event', 'Unknown Event')]
 
 def get_yt_events():
     with open('json/parsed/youtube_events.json', 'r', encoding='utf-8') as f:
@@ -506,11 +586,34 @@ def get_yt_events():
 
 def main():
     yt_data = get_yt_events()
-    events_dict = get_events_dict()
+    events_dict = utils.get_events_dict()
+    auth_dict = utils.get_authors_dict()
 
-    # these are folders!
-    # posts_by_event = gather_posts_by_event(['json-test'], events_dict, slow=True)
-    posts_by_event = gather_posts_by_event(['json2', 'json'], events_dict)
+    with PostStore() as store:
+        posts_by_event = store.load_posts_by_event_date(author_dict=auth_dict)
+
+    def is_valid_date(date):
+        # if int(date) < 260000:
+        #     return False
+
+        if date not in events_dict:
+            print('Invalid date', date)
+            return False
+
+        return True
+
+
+    posts_by_event = {
+        date: post
+        for date, post in posts_by_event.items()
+        if is_valid_date(date)
+    }
+
+    if TEST_GEN:
+        posts_by_event = dict(islice(posts_by_event.items(), 20))
+
+    if TEST_DATES:
+        posts_by_event = {k: posts_by_event[k] for k in posts_by_event if k in TEST_DATES}
 
     print(f'Generating {len(posts_by_event)} events')
 

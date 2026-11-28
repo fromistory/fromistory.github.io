@@ -8,10 +8,10 @@
     const originalOpen = XMLHttpRequest.prototype.open;
     XMLHttpRequest.prototype.open = function(method, url) {
         this.addEventListener("load", function() {
-//            console.log(url)
+           console.log(url)
 
             let currentEntries = [];
-            if (url.includes('SearchTimeline?')) {
+            if (url.includes('SearchTimeline?') || url.includes('SearchByRawQuery?')) {
             	console.log(url);
 
 				let parsed = JSON.parse(this.response);

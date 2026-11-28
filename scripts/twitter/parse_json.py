@@ -9,7 +9,7 @@ import twitter_utils as utils
 from twitter_utils import Post, gather_all_posts_fast
 
 DOWNLOAD_IMAGES = True
-DOWNLOAD_VIDEOS = False
+DOWNLOAD_VIDEOS = True
 
 # def main():
 #     with open('json/events/180710.json', 'r', encoding='utf-8') as f:
@@ -321,8 +321,9 @@ def download_posts(posts, invalid_auth):
                         f"{image_data['event_date']}\t{image_data['author']}\t{image_data['post_id']}\t{image_data['index']}\t{image_url}\n")
 
             # Add a delay, especially if the download was fast or failed
-            if i < total_remaining - 1:  # No need to sleep after the last one
-                time.sleep(random.randrange(5, 12))
+            # if i < total_remaining - 1:  # No need to sleep after the last one
+            #     # time.sleep(random.randrange(5, 12))
+            #     time.sleep(random.uniform(0.1, 1))
 
                 # image_url = img['media_url_https']
                 # image_ext = utils.get_img_ext(image_url)

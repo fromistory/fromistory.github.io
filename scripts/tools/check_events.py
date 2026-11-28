@@ -1,5 +1,5 @@
 import re
-from twitter_utils import get_events_dict
+from scripts.twitter.twitter_utils import get_events_dict
 
 if __name__ == '__main__':
     with open('raw/test.txt', encoding='utf-8') as f:

@@ -17,7 +17,7 @@ pd.set_option('display.max_colwidth', None) # Ensures full content of each colum
 # --- Configuration ---
 DELAY_BETWEEN_SEARCHES = 120  # seconds
 OUTPUT_FOLDER = Path("json/youtube")  # Use pathlib for robust path handling
-REFRESH_DATA = False
+REFRESH_DATA = True
 LOG_ONLY = False
 
 # HQ_CATEGORIES = ['Concert', 'Mini Fanmeeting', 'Fan Sign', 'Music Show', 'Festival']

@@ -2,7 +2,8 @@ import os
 import argparse
 from PIL import Image
 
-import twitter_utils as utils
+import scripts.twitter.twitter_utils as utils
+from scripts.twitter.post_store import PostStore
 
 # --- Configuration (as requested) ---
 ROOT_DIRECTORY = './media/events'
@@ -38,7 +39,7 @@ def find_image_files(directory, posts):
     # print(image_ids)
 
     def is_valid_img(i):
-        print(f'{directory}/{i}')
+        # print(f'{directory}/{i}')
         return os.path.exists(f'{directory}/{i}')
 
     return [f'{directory}/{i}' for i in image_ids if is_valid_img(i)]
@@ -91,9 +92,16 @@ def process_all_events(root_dir, output_dir, target_aspect_ratio, dry_run=False)
         return
 
     events_dict = utils.get_events_dict()
-    posts_by_event = utils.gather_posts_by_event([], events_dict)
+    # posts_by_event = utils.gather_posts_by_event([], events_dict)
+
+    with PostStore() as store:
+        posts_by_event = store.load_posts_by_event_date()
 
     for event_name, posts in posts_by_event.items():
+        if event_name not in events_dict:
+            # print(f"\nEvent '{event_name}' not in event date, skipping.")
+            continue
+
         safe_event_name = "".join(c for c in event_name if c.isalnum() or c in (' ', '_', '-')).rstrip()
         dest_path = os.path.join(output_dir, f"{safe_event_name}.jpg")
         if os.path.exists(dest_path):
@@ -186,3 +194,6 @@ if __name__ == "__main__":
         process_all_events(ROOT_DIRECTORY, OUTPUT_DIRECTORY, TARGET_ASPECT_RATIO, dry_run=args.dry_run)
 
     print("\n--- Process complete! ---")
+
+# if __name__ == '__main__':
+#     process_single_image('260813', "luvjourney_10k-2093700036505010673-1.jpg", ROOT_DIRECTORY, OUTPUT_DIRECTORY)

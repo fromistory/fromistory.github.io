@@ -14,6 +14,10 @@ import filedate
 import requests
 from datetime import datetime
 
+from pathlib import Path
+import json
+from pydantic import ValidationError
+
 weird_types = set()
 
 
@@ -153,7 +157,23 @@ def get_core(data):
     return result['tweet']['core']
 
 def get_author(data):
-    return get_core(data)['user_results']['result']['core']['screen_name']
+    core = get_core(data)
+    # if results := core.get('user_results'):
+    #     return results['result']['core']['screen_name']
+
+    if screen_name := jmespath.search("user_results.result.core.screen_name", core):
+        return screen_name
+
+    if legacy := get_legacy(data):
+        if expanded_url := jmespath.search("extended_entities.media[0].expanded_url", legacy):
+            return expanded_url.split('/')[3]
+
+    print('Error found no author')
+    print(data)
+    return None
+    # p.media = d.get('extended_entities.media.expanded_url', {}).get('media', [])
+
+    # return core['user_results']['result']['core']['screen_name']
 
 def get_replies(data):
     return get_legacy(data)['reply_count']
@@ -177,17 +197,24 @@ def get_video_url(media):
                     out_url = v['url']
     return out_url
 
-def is_tweet(data):
-    if data['content']['__typename'] != 'TimelineTimelineItem':
-        return False
+# def is_tweet(data):
+#     if data['content']['__typename'] != 'TimelineTimelineItem':
+#         return False
+#
+#     if len(data['content']['itemContent']['tweet_results']) == 0:
+#         return False
+#
+#     return True
 
-    if len(data['content']['itemContent']['tweet_results']) == 0:
+def is_tweet(data: dict) -> bool:
+    content = data.get("content", {})
+    if content.get("__typename") != "TimelineTimelineItem":
         return False
-
-    return True
+    return bool(content.get("itemContent", {}).get("tweet_results"))
 
 class Post:
     def __init__(self, data):
+        print(data)
         self.data = data
         self.full_text = get_full_text(data)
         self.media = get_media(data)
@@ -263,7 +290,7 @@ def make_post_from_legacy(d: dict, event_date=None):
     p = object.__new__(Post)
     p.data = d
     p.full_text = d['full_text']
-    p.full_text = get_full_text(d)
+    # p.full_text = get_full_text(d)
     p.media = d.get('extended_entities', {}).get('media', [])
     p.post_id = d.get('id_str')
     p.date = datetime.strptime(d.get('created_at'), "%a %b %d %H:%M:%S %z %Y")
@@ -349,6 +376,7 @@ def download_file(url, file_path, date, timeout=10, skip_exists=True):
             return 1  # Exit the loop if download is successful
         else:
             print(f"Failed to download file. Status code: {response.status_code}")  # time.sleep(10)  # Optional: Wait before retrying
+            return response.status_code
     except Exception as e:
         print(f"An error occurred: {e}")  # time.sleep(10)  # Optional: Wait before retrying
 
@@ -611,17 +639,32 @@ def gather_json_data(root_dir):
     # print('Total posts', len(all_posts))
 
 def get_authors():
-    url = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vRPT5wfb1Eh7r7RqGXJNtXeUhbAlokMvIiZdB6PdAQZoRb4JkwCy5Lw4XylvAwnsr7lmVbqPdPrVsMO/pub?gid=4550570&single=true&output=tsv'
+    url = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vTzAlbj0uO_SIv9EldAc-5UbTdmXHS0PE35aTGjLuegNXPZIc6Nkfovaz6q0HnW08N7letYiiwrPqCe/pub?gid=1535123990&single=true&output=tsv'
 
     df = pd.read_csv(url, sep='\t', header=0)
     df = df.where(pd.notnull(df), '')
 
     return df.to_dict(orient="records")
 
+def get_authors_dict():
+    url = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vTzAlbj0uO_SIv9EldAc-5UbTdmXHS0PE35aTGjLuegNXPZIc6Nkfovaz6q0HnW08N7letYiiwrPqCe/pub?gid=1535123990&single=true&output=tsv'
+
+    df = pd.read_csv(url, sep='\t', header=0)
+    df = df.dropna(subset=['Name'])
+
+    return df.set_index('Name', drop=False).to_dict(orient="index")
+
+def is_valid_author(author_dict, auth):
+    if r := author_dict.get(auth):
+        if r['Download'] != 'n' and r['Deleted'] != 'y' and r['Ignored'] != 'y':
+            return True
+
+    return False
+
 def get_invalid_authors():
     invalid_auth = set()
     for r in get_authors():
-        if r['Download'] == 'n' or r['Deleted'] == 'y':
+        if r['Download'] == 'n' or r['Deleted'] == 'y' or r['Ignored'] == 'y':
             # print('Invalid auth', r['Name'])
             invalid_auth.add(r['Name'])
     return invalid_auth
@@ -636,7 +679,7 @@ def get_events_dict(skip_ignored=True):
 
     for r in df.to_dict(orient="records"):
         if r['Ignored'] and skip_ignored:
-            print('Skipping event ', r['Eng Name'])
+            # print('Skipping event ', r['Eng Name'])
             continue
 
         event_dict.setdefault(str(r['Date']), [])

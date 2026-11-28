@@ -144,7 +144,7 @@ member_dict = {
 def search_account(acc):
     driver = setup_driver()
 
-    link = f'https://x.com/{acc}/media'
+    link = f'https://x.com/{acc}/media?filter=photo'
     parse_search(driver, acc, link)
 
     driver.quit()
@@ -152,5 +152,13 @@ def search_account(acc):
 # --- Main Script ---
 if __name__ == "__main__":
     # search_account('byfromis_9')
-    search_account('eoeowlgnlqks')
+    # search_account('eoeowlgnlqks')
     # search_account('chaengmorning')
+    # search_account('imserioushoney')
+    # search_account('lonerom0107')
+    # search_account('heonjiBaek0417')
+
+    # TODO and make sure it works with the new format on firefox
+    search_account('dukjil_chaeng')
+    search_account('eoeowlgnlqks')
+
