@@ -1,4 +1,5 @@
 .idea
+.env
 site/
 raw/
 venv/
@@ -9,6 +10,7 @@ json/
 json2/
 json-backup-temp/
 json-test
+media/*
 channels
 downloaded.txt
 failed.txt

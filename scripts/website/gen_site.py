@@ -5,7 +5,7 @@ from datetime import datetime
 from itertools import islice
 from pathlib import Path
 
-from scripts.twitter.post2 import Post2
+from scripts.twitter.post2 import Post2, MediaItem
 import scripts.twitter.twitter_utils as utils
 from scripts.twitter.post_store import PostStore
 
@@ -51,21 +51,23 @@ member_dict = {
 gallery_index = 0
 
 
-def make_image_md(url, caption='', zoom_click=True, figure=True):
+def make_image_md(media: MediaItem, caption='', zoom_click=True, figure=True):
     if caption:
         caption = f'<figcaption>{caption}</figcaption>'
 
-    split = url.rsplit('.', maxsplit=1)
-    base_url = split[0]
-    ext = 'jpg'
-    if len(split) > 1:
-        ext = split[1]
+    # split = url.rsplit('.', maxsplit=1)
+    # base_url = split[0]
+    # ext = 'jpg'
+    # if len(split) > 1:
+    #     ext = split[1]
 
     # if ext == 'png':
     #     print('Loading url', base_url, ext)
 
-    low_res_url = base_url + '?format=jpg&name=medium'
-    orig_url = base_url + f'?format={ext}&name=orig'
+    # low_res_url = base_url + '?format=jpg&name=medium'
+    # orig_url = base_url + f'?format={ext}&name=orig'
+    low_res_url = media.get_small_img_url()
+    orig_url = media.get_hq_img_url()
 
     return f'''
 <a data-fancybox="gallery{gallery_index}" href="{orig_url}">
@@ -114,8 +116,8 @@ def make_media_md(post: Post2):
     elems = []
 
     for img in post.get_images():
-        image_url = img.media_url_https
-        elems.append(make_image_md(image_url))
+        # image_url = img.media_url_https
+        elems.append(make_image_md(img))
 
     # if len(post.get_videos()) > 1:
     #     print('FOUND MULTI VID')
@@ -587,10 +589,9 @@ def get_yt_events():
 def main():
     yt_data = get_yt_events()
     events_dict = utils.get_events_dict()
-    auth_dict = utils.get_authors_dict()
 
     with PostStore() as store:
-        posts_by_event = store.load_posts_by_event_date(author_dict=auth_dict)
+        posts_by_event = store.load_posts_by_event_date(allow_deleted=True, allow_private=True)
 
     def is_valid_date(date):
         # if int(date) < 260000:
@@ -604,8 +605,8 @@ def main():
 
 
     posts_by_event = {
-        date: post
-        for date, post in posts_by_event.items()
+        date: [p for p in posts]
+        for date, posts in posts_by_event.items()
         if is_valid_date(date)
     }
 

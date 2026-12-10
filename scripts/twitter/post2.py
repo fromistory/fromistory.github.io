@@ -4,7 +4,9 @@ import re
 import unicodedata
 
 import jmespath
-from pydantic import BaseModel, Field, computed_field, field_validator
+from pydantic import BaseModel, Field, computed_field, field_validator, model_validator
+
+from scripts.twitter.twitter_utils import get_img_ext
 
 
 # ---------------------------------------------------------------------------
@@ -99,6 +101,7 @@ def write_all_tags(posts_by_event: dict, path: str) -> None:
 # ---------------------------------------------------------------------------
 
 class MediaItem(BaseModel):
+    media_id: str = ""
     type: str
     url: str = ""
     media_url_https: str
@@ -106,8 +109,14 @@ class MediaItem(BaseModel):
     video_info: dict | None = None
     source_status_id_str: str | None = None
     source_user_id_str: str | None = None
+    online_url: str | None = None
+    small_url: str | None = None
+    use_online: bool = False
 
     def get_best_video_url(self) -> str | None:
+        if self.online_url:
+           return self.online_url
+
         if not self.video_info:
             return None
 
@@ -124,6 +133,30 @@ class MediaItem(BaseModel):
     def get_img_ext(self) -> str:
         return self.media_url_https.rsplit("?", 1)[0].rsplit(".", 1)[-1]
 
+    def get_twt_base_url(self) -> str:
+        split = self.media_url_https.rsplit('.', maxsplit=1)
+        return split[0]
+
+    def get_hq_img_url(self) -> str:
+        if self.use_online:
+            return self.online_url if self.online_url else ''
+
+        base_url = self.get_twt_base_url()
+        return base_url + f'?format={self.get_img_ext()}&name=orig'
+
+    def get_small_img_url(self) -> str:
+        if self.use_online:
+            if self.small_url:
+                return self.small_url
+
+            if self.online_url:
+                return self.online_url
+
+            return ''
+
+        base_url = self.get_twt_base_url()
+        return base_url + '?format=jpg&name=medium'
+
     def get_video_ext(self) -> str:
         return self.media_url_https.rsplit("?", 1)[0].rsplit(".", 1)[-1]
 
@@ -134,6 +167,18 @@ class MediaItem(BaseModel):
         if match:
             return {"author": match.group(1), "post_id": match.group(2)}
         return None
+
+    def get_extension(self) -> str:
+        """Returns the appropriate extension depending on media type."""
+        if self.type in ("video", "animated_gif"):
+            return self.get_video_ext()
+        return self.get_img_ext()
+
+    def is_valid_media(self):
+        if self.use_online:
+            return self.online_url
+
+        return True
 
 
 class UrlEntity(BaseModel):
@@ -152,6 +197,9 @@ class Post2(BaseModel):
     post_type: PostType
     full_text: str
     author: str
+    author_deleted: bool = False
+    author_private: bool = False
+    author_ignored: bool = False
     date: datetime
     event_date: str | None = None
     media: list[MediaItem] = Field(default_factory=list)
@@ -163,6 +211,20 @@ class Post2(BaseModel):
     @property
     def link(self) -> str:
         return f"https://x.com/{self.author}/status/{self.post_id}"
+
+    # -----------------------------------------------------------------------
+    # Automatically generate local filename as media_id
+    # -----------------------------------------------------------------------
+    @model_validator(mode="after")
+    def assign_local_media_ids(self) -> "Post2":
+        """Fills media_id with the local filename matching download_media.py convention:
+
+        {author}-{post_id}-{index}.{ext}
+        """
+        for i, item in enumerate(self.media):
+            ext = item.get_extension()
+            item.media_id = f"{self.author}-{self.post_id}-{i}.{ext}"
+        return self
 
     @field_validator("date", mode="before")
     @classmethod
@@ -501,10 +563,7 @@ class Post2(BaseModel):
         return [m.media_url_https for m in self.get_images()]
 
     def get_img_ids(self) -> list[str]:
-        return [
-            f"{self.author}-{self.post_id}-{i}.{img.get_img_ext()}"
-            for i, img in enumerate(self.get_images())
-        ]
+        return [img.media_id for img in self.get_images()]
 
     def get_videos(self) -> list[MediaItem]:
         return [m for m in self.media if m.type == "video"]
@@ -539,12 +598,17 @@ class Post2(BaseModel):
 
         return False
 
-    def is_valid_author(self, author_dict: dict) -> bool:
-        if r := author_dict.get(self.author):
-            if r.get("Download") != "n" and r.get("Deleted") != "y" and r.get("Ignored") != "y":
-                return True
+    def is_valid_author(self, allow_deleted=False, allow_private=False) -> bool:
+        if self.author_ignored:
+            return False
 
-        return False
+        if not allow_deleted and self.author_deleted:
+            return False
+
+        if not allow_private and self.author_private:
+            return False
+
+        return True
 
     # -----------------------------------------------------------------------
     # Formatting & Serialization

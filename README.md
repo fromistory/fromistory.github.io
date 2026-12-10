@@ -12,6 +12,8 @@
 1. `twitter/write_posts_database.py` (again)
 1. `website/gen_thumbnails.py`
 1. `download_media.py`
+1. `tools/reupload_online.py`
+1. `twitter/write_posts_database.py` (again)
 1. `youtube/yt_scrape.py`
 1. `youtube/yt_parse.py`
 1. `website/gen_site.py`

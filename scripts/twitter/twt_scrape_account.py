@@ -161,4 +161,5 @@ if __name__ == "__main__":
     # TODO and make sure it works with the new format on firefox
     search_account('dukjil_chaeng')
     search_account('eoeowlgnlqks')
+    search_account('Naz_Jisun1123')
 

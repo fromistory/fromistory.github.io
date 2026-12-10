@@ -25,7 +25,7 @@ def get_downloaded(log_file="downloaded.txt"):
         return set(line.strip() for line in f)
 
 
-def download_posts(posts: list[Post2], author_dict):
+def download_posts(posts: list[Post2]):
     """
     Groups posts by event_date, sorts them by newest, and downloads images
     while showing progress.
@@ -39,7 +39,7 @@ def download_posts(posts: list[Post2], author_dict):
     posts_by_date = defaultdict[str, list[Post2]](list)
     for post in posts:
         # Apply initial filters
-        if not post.is_valid_author(author_dict):
+        if not post.is_valid_author():
             continue
         # if post.event_date not in post.full_text:
         #     continue
@@ -170,63 +170,6 @@ def download_posts(posts: list[Post2], author_dict):
 
                     break
 
-            # Add a delay, especially if the download was fast or failed
-            # if i < total_remaining - 1:  # No need to sleep after the last one
-            #     # time.sleep(random.randrange(5, 12))
-            #     time.sleep(random.uniform(0.1, 1))
-
-                # image_url = img['media_url_https']
-                # image_ext = utils.get_img_ext(image_url)
-                # final_image_url = f"{image_url}?format={image_ext}&name=orig"
-                #
-                # if final_image_url not in downloaded_set and final_image_url not in failed_ids:
-                #     out_dir = f'media/events/{post.event_date}'
-                #     image_path = f'{out_dir}/{post.author}-{post.post_id}-{i}.{image_ext}'
-                #
-                #     # Add all necessary info to a queue
-                #     videos_to_dl.append({
-                #         'url': final_image_url,
-                #         'path': image_path,
-                #         'post_date': post.date,
-                #         'event_date': post.event_date,
-                #         'author': post.author,
-                #         'post_id': post.post_id,
-                #         'index': i
-                #     })
-
-        # total_remaining = len(videos_to_dl)
-        # if total_remaining > 0:
-        #     print(f"Found {total_remaining} new images to download.\n")
-        #
-        #     # --- 5. Process the download queue ---
-        #     for i, image_data in enumerate(videos_to_dl):
-        #
-        #         current_count = i + 1
-        #         image_url = image_data['url']
-        #         image_path = image_data['path']
-        #         out_dir = os.path.dirname(image_path)  # Get directory from the path
-        #
-        #         # Create directory if it doesn't exist
-        #         os.makedirs(out_dir, exist_ok=True)
-        #
-        #         print(f"[{current_count}/{total_remaining}] Downloading image for post {image_data['post_id']}")
-        #         print(f"  URL: {image_url}")
-        #         print(f"  Path: {image_path}")
-        #
-        #         result = utils.download_file(image_url, image_path, image_data['post_date'])
-        #
-        #         if result != -1:
-        #             log_downloaded_url(image_url)
-        #         else:
-        #             print(f"  -> FAILED to download. Logging to failed.txt")
-        #             with open('failed.txt', 'a', encoding='utf-8') as f:
-        #                 f.write(
-        #                     f"{image_data['event_date']}\t{image_data['author']}\t{image_data['post_id']}\t{image_data['index']}\t{image_url}\n")
-        #
-        #         # Add a delay, especially if the download was fast or failed
-        #         if i < total_remaining - 1:  # No need to sleep after the last one
-        #             time.sleep(random.randrange(5, 12))
-
 def get_failed_ids():
     failed = set()
     with open('failed.txt', 'r', encoding='utf-8') as failed_file:
@@ -241,12 +184,9 @@ def get_failed_ids():
 
 
 def main():
-    author_dict = utils.get_authors_dict()
-    # print(author_dict['YoojinaThai'])
-
     with PostStore() as store:
         posts = store.load_posts()
-        download_posts(posts, author_dict)
+        download_posts(posts)
 
 if __name__ == '__main__':
     main()

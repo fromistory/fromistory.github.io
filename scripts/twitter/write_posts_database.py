@@ -227,6 +227,9 @@ def write_to_db() -> None:
         store.reset_db()
         store.save_posts(posts)
 
+        store.sync_authors(utils.get_authors_dict())
+        store.sync_catbox_urls()
+
 
 if __name__ == '__main__':
     write_to_db()

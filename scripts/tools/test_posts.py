@@ -34,7 +34,7 @@ def log_reply():
 def log_author(author):
     with PostStore() as store:
         for p in store.iter_posts(author=author):
-            print(p.link)
+            print(p.to_dict())
 
 def log_posts():
 
@@ -70,7 +70,7 @@ def get_posts_to_download():
             if p.reply_to in post_ids:
                 continue
 
-            if not p.is_valid_author(auth_dict):
+            if not p.is_valid_author():
                 continue
 
             out_path = Path(f'json/replies/{p.post_id}.json')
@@ -92,8 +92,9 @@ if __name__ == '__main__':
     # test_event()
     # log_store()
     # log_by_event()
-    log_reply()
-    # log_author('nagyunglover_')
+    # log_reply()
+    # log_author('bbossbi')
+    log_author('Bene_0601')
     # log_author('s1eep1n9')
     # log_author('luvjourney_10k')
     # log_posts()

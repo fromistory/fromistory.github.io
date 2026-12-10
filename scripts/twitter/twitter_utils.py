@@ -656,7 +656,7 @@ def get_authors_dict():
 
 def is_valid_author(author_dict, auth):
     if r := author_dict.get(auth):
-        if r['Download'] != 'n' and r['Deleted'] != 'y' and r['Ignored'] != 'y':
+        if r['Ignored'] != 'y':
             return True
 
     return False
@@ -664,7 +664,7 @@ def is_valid_author(author_dict, auth):
 def get_invalid_authors():
     invalid_auth = set()
     for r in get_authors():
-        if r['Download'] == 'n' or r['Deleted'] == 'y' or r['Ignored'] == 'y':
+        if r['Ignored'] == 'y':
             # print('Invalid auth', r['Name'])
             invalid_auth.add(r['Name'])
     return invalid_auth
