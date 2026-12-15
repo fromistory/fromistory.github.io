@@ -3,6 +3,7 @@ import argparse
 from PIL import Image
 
 import scripts.twitter.twitter_utils as utils
+import settings
 from scripts.twitter.post_store import PostStore
 
 # --- Configuration (as requested) ---
@@ -100,6 +101,9 @@ def process_all_events(root_dir, output_dir, target_aspect_ratio, dry_run=False)
     for event_name, posts in posts_by_event.items():
         if event_name not in events_dict:
             # print(f"\nEvent '{event_name}' not in event date, skipping.")
+            continue
+
+        if int(event_name) > settings.DATE_CUTOFF:
             continue
 
         safe_event_name = "".join(c for c in event_name if c.isalnum() or c in (' ', '_', '-')).rstrip()

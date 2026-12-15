@@ -5,6 +5,7 @@ from datetime import datetime
 from itertools import islice
 from pathlib import Path
 
+import settings
 from scripts.twitter.post2 import Post2, MediaItem
 import scripts.twitter.twitter_utils as utils
 from scripts.twitter.post_store import PostStore
@@ -594,8 +595,8 @@ def main():
         posts_by_event = store.load_posts_by_event_date(allow_deleted=True, allow_private=True)
 
     def is_valid_date(date):
-        # if int(date) < 260000:
-        #     return False
+        if int(date) > settings.DATE_CUTOFF:
+            return False
 
         if date not in events_dict:
             print('Invalid date', date)

@@ -1,6 +1,8 @@
 from datetime import datetime, timezone
 from enum import IntEnum
 import re
+from typing import Any
+
 import unicodedata
 
 import jmespath
@@ -100,11 +102,12 @@ def write_all_tags(posts_by_event: dict, path: str) -> None:
 # Data models
 # ---------------------------------------------------------------------------
 
+
 class MediaItem(BaseModel):
     media_id: str = ""
     type: str
     url: str = ""
-    media_url_https: str
+    media_url_https: str = ""
     expanded_url: str | None = None
     video_info: dict | None = None
     source_status_id_str: str | None = None
@@ -113,9 +116,86 @@ class MediaItem(BaseModel):
     small_url: str | None = None
     use_online: bool = False
 
+    # -------------------------------------------------------------------------
+    # FxTwitter Normalization (Pydantic Pre-Validator)
+    # -------------------------------------------------------------------------
+    @classmethod
+    def _normalize_payload(cls, data: Any) -> Any:
+        """
+        Intercepts raw dictionaries before Pydantic validation.
+        If it detects the FxTwitter schema, it maps it to MediaItem attributes.
+        """
+        if not isinstance(data, dict):
+            return data
+
+        # Check if this is an FxTwitter object
+        # (FxTwitter uses 'id' and 'url' without 'media_url_https', or contains 'formats'/'thumbnail_url')
+        is_fxtwitter = "media_url_https" not in data and (
+            "formats" in data or "thumbnail_url" in data or ("id" in data and "url" in data)
+        )
+
+        if is_fxtwitter:
+            m_type = data.get("type", "photo")
+            m_id = str(data.get("id") or "")
+            raw_url = data.get("url") or ""
+            thumb_url = data.get("thumbnail_url") or ""
+
+            # 1. Clean image URL: strip trailing '?name=orig' so get_twt_base_url() functions correctly
+            clean_raw_url = raw_url.split("?")[0] if raw_url else ""
+            clean_thumb_url = thumb_url.split("?")[0] if thumb_url else ""
+
+            # 2. In Twitter legacy format:
+            #    - For photos: media_url_https is the direct image URL
+            #    - For videos: media_url_https is the video thumbnail JPG
+            if m_type in ("video", "animated_gif"):
+                media_url_https = clean_thumb_url or thumb_url or clean_raw_url or raw_url
+            else:
+                media_url_https = clean_raw_url or raw_url
+
+            # 3. In FxTwitter, top-level 'url' for video is ALREADY the highest-res MP4
+            online_url = raw_url if m_type in ("video", "animated_gif") else None
+
+            # 4. Synthesize legacy video_info dict from FxTwitter 'formats'
+            video_info = None
+            if "formats" in data or "duration" in data:
+                variants = []
+                for f in data.get("formats", []):
+                    container = f.get("container", "")
+                    content_type = "video/mp4" if container == "mp4" else f"application/x-{container}"
+                    variants.append({
+                        "url": f.get("url"),
+                        "bitrate": f.get("bitrate", 0),
+                        "content_type": content_type,
+                    })
+
+                video_info = {
+                    "duration_millis": int((data.get("duration") or 0) * 1000),
+                    "variants": variants,
+                }
+
+            return {
+                "media_id": m_id,
+                "type": m_type,
+                "url": raw_url,
+                "media_url_https": media_url_https,
+                "online_url": online_url,
+                "video_info": video_info,
+                "expanded_url": data.get("url"),
+            }
+
+        return data
+
+    @model_validator(mode="before")
+    @classmethod
+    def _run_normalizer_v2(cls, data: Any) -> Any:
+        return cls._normalize_payload(data)
+
+    # -------------------------------------------------------------------------
+    # Helper Methods
+    # -------------------------------------------------------------------------
     def get_best_video_url(self) -> str | None:
         if self.online_url:
-           return self.online_url
+            return self.online_url
 
         if not self.video_info:
             return None
@@ -134,31 +214,33 @@ class MediaItem(BaseModel):
         return self.media_url_https.rsplit("?", 1)[0].rsplit(".", 1)[-1]
 
     def get_twt_base_url(self) -> str:
-        split = self.media_url_https.rsplit('.', maxsplit=1)
+        clean = self.media_url_https.rsplit("?", 1)[0]
+        split = clean.rsplit(".", maxsplit=1)
         return split[0]
 
     def get_hq_img_url(self) -> str:
         if self.use_online:
-            return self.online_url if self.online_url else ''
+            return self.online_url if self.online_url else ""
 
         base_url = self.get_twt_base_url()
-        return base_url + f'?format={self.get_img_ext()}&name=orig'
+        return base_url + f"?format={self.get_img_ext()}&name=orig"
 
     def get_small_img_url(self) -> str:
         if self.use_online:
             if self.small_url:
                 return self.small_url
-
             if self.online_url:
                 return self.online_url
-
-            return ''
+            return ""
 
         base_url = self.get_twt_base_url()
-        return base_url + '?format=jpg&name=medium'
+        return base_url + "?format=jpg&name=medium"
 
     def get_video_ext(self) -> str:
-        return self.media_url_https.rsplit("?", 1)[0].rsplit(".", 1)[-1]
+        # Check the video URL first so it extracts .mp4 instead of thumbnail .jpg
+        best_video = self.get_best_video_url()
+        target = best_video if best_video else self.media_url_https
+        return target.rsplit("?", 1)[0].rsplit(".", 1)[-1]
 
     def get_expanded_info(self) -> dict | None:
         if not self.expanded_url:
@@ -174,12 +256,10 @@ class MediaItem(BaseModel):
             return self.get_video_ext()
         return self.get_img_ext()
 
-    def is_valid_media(self):
+    def is_valid_media(self) -> bool:
         if self.use_online:
-            return self.online_url
-
+            return bool(self.online_url)
         return True
-
 
 class UrlEntity(BaseModel):
     url: str
@@ -434,6 +514,95 @@ class Post2(BaseModel):
             replies=replies,
             reply_to=reply_to,
         )
+
+    @classmethod
+    def from_fxtwitter(
+            cls,
+            data: dict,
+            post_type: PostType,
+            event_date: str | None = None,
+    ) -> "Post2 | None":
+        if not isinstance(data, dict):
+            return None
+
+        if data.get("type") and data.get("type") != "status":
+            return None
+
+        post_id = str(data.get("id") or "")
+        if not post_id and "url" in data:
+            post_id = data["url"].rstrip("/").split("/")[-1]
+
+        if not post_id:
+            return None
+
+        # Text
+        full_text = data.get("text")
+        if full_text is None:
+            full_text = data.get("raw_text", {}).get("text", "")
+
+        # Author
+        author = None
+        if "author" in data and isinstance(data["author"], dict):
+            author = data["author"].get("screen_name") or data["author"].get("name")
+        if not author and "url" in data:
+            parts = data["url"].split("/")
+            if len(parts) >= 4:
+                author = parts[3]
+
+        # Media: Convert FxTwitter "media.all" into MediaItem objects
+        media_field = data.get("media") or {}
+        raw_media_items = []
+        if isinstance(media_field, dict):
+            raw_media_items = media_field.get("all") or (
+                    media_field.get("photos", []) + media_field.get("videos", [])
+            )
+        elif isinstance(media_field, list):
+            raw_media_items = media_field
+
+        # Pydantic's pre-validator normalizes each dict
+        media_items = [MediaItem.model_validate(m) for m in raw_media_items]
+
+        # URLs: Extract url facets into UrlEntity
+        raw_facets = data.get("raw_text", {}).get("facets", [])
+        url_entities = []
+        for f in raw_facets:
+            if isinstance(f, dict) and f.get("type") == "url":
+                url_entities.append(
+                    UrlEntity(
+                        url=f.get("original", ""),
+                        expanded_url=f.get("replacement"),
+                        display_url=f.get("display"),
+                    )
+                )
+
+        # Date: Handle created_timestamp (Unix seconds) or created_at string
+        if "created_timestamp" in data and data["created_timestamp"]:
+            date_val = datetime.fromtimestamp(data["created_timestamp"], tz=timezone.utc)
+        elif "created_at" in data:
+            date_val = data["created_at"]
+        else:
+            date_val = datetime.now(timezone.utc)
+
+        # Reply-to
+        reply_to = (
+                data.get("replying_to_status")
+                or data.get("in_reply_to_status_id_str")
+                or data.get("replying_to")
+        )
+
+        return cls(
+            post_id=post_id,
+            post_type=post_type,
+            full_text=full_text,
+            author=author or "",
+            date=date_val,
+            event_date=event_date,
+            media=media_items,
+            urls=url_entities,
+            replies=data.get("replies"),
+            reply_to=str(reply_to) if reply_to else None,
+        )
+
     @classmethod
     def from_result(
         cls,

@@ -18,6 +18,11 @@ from pathlib import Path
 import json
 from pydantic import ValidationError
 
+import math
+import re
+from typing import Union
+import requests
+
 weird_types = set()
 
 
@@ -372,7 +377,6 @@ def download_file(url, file_path, date, timeout=10, skip_exists=True):
 
                 if date:
                     edit_creation_date(file_path, date)
-
             return 1  # Exit the loop if download is successful
         else:
             print(f"Failed to download file. Status code: {response.status_code}")  # time.sleep(10)  # Optional: Wait before retrying
@@ -686,3 +690,169 @@ def get_events_dict(skip_ignored=True):
         event_dict[str(r['Date'])].append(r)
 
     return event_dict
+
+
+def _extract_tweet_id(tweet: Union[str, int]) -> str:
+    """Extract numeric tweet ID from a URL or raw ID string/int."""
+    tweet_str = str(tweet).strip()
+
+    # 1. Direct numeric ID
+    if tweet_str.isdigit():
+        return tweet_str
+
+    # 2. Extract from URL (e.g. https://x.com/jack/status/20)
+    match = re.search(r"/status/(\d+)", tweet_str)
+    if match:
+        return match.group(1)
+
+    raise ValueError(f"Could not extract a valid tweet ID from: '{tweet}'")
+
+
+def _generate_syndication_token(tweet_id: int) -> str:
+    """
+    Computes the token required by Twitter's syndication CDN:
+    Formula: ((id / 1e15) * Math.PI).toString(36).replace(/[0.]+/g, '')
+    """
+    val = (float(tweet_id) / 1e15) * math.pi
+    digits = "0123456789abcdefghijklmnopqrstuvwxyz"
+
+    int_part = int(val)
+    frac_part = val - int_part
+
+    # Convert integer part to base36
+    chars = []
+    if int_part == 0:
+        chars.append("0")
+    else:
+        temp = int_part
+        buf = []
+        while temp > 0:
+            buf.append(digits[temp % 36])
+            temp //= 36
+        chars.extend(reversed(buf))
+
+    # Convert fractional part to base36
+    chars.append(".")
+    for _ in range(16):
+        frac_part *= 36
+        d = int(frac_part)
+        chars.append(digits[d])
+        frac_part -= d
+        if frac_part == 0:
+            break
+
+    # Strip '0' and '.' characters as required by the formula
+    return re.sub(r"[0.]+", "", "".join(chars))
+
+
+def get_tweet_info(tweet: Union[str, int], timeout: int = 10) -> dict:
+    """
+    Fetch raw tweet JSON without authentication using Twitter's Syndication CDN.
+
+    :param tweet: Tweet URL (x.com or twitter.com) or numeric ID.
+    :param timeout: Request timeout in seconds.
+    :return: Dictionary containing the tweet details, media, and author.
+    """
+    tweet_id = _extract_tweet_id(tweet)
+    token = _generate_syndication_token(int(tweet_id))
+
+    url = "https://cdn.syndication.twimg.com/tweet-result"
+    params = {
+        "id": tweet_id,
+        "lang": "en",
+        "token": token,
+    }
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) "
+            "Chrome/124.0.0.0 Safari/537.36"
+        ),
+        "Accept": "*/*",
+        "Referer": "https://platform.twitter.com/",
+    }
+
+    response = requests.get(url, params=params, headers=headers, timeout=timeout)
+
+    if response.status_code == 404:
+        raise ValueError(f"Tweet {tweet_id} not found, private, or deleted.")
+
+    response.raise_for_status()
+
+    data = response.json()
+    if not data:
+        raise ValueError(f"Tweet {tweet_id} returned an empty result.")
+
+    return data
+
+
+from typing import Union
+import requests
+
+
+class TweetNotFoundError(ValueError):
+    """Raised when Twitter successfully responds that a tweet is deleted, private, or does not exist."""
+    pass
+
+
+def get_tweet_info(tweet: Union[str, int], timeout: int = 10) -> dict:
+    """
+    Fetch raw tweet JSON without authentication using Twitter's Syndication CDN.
+
+    Raises:
+      - TweetNotFoundError: When Twitter explicitly confirms the tweet is deleted, private, or 404.
+      - requests.HTTPError: When Twitter responds with 5xx server errors or 429 rate limits.
+      - requests.RequestException: On connection failures, DNS errors, or timeouts.
+      - ValueError: If the input tweet string cannot be parsed into an ID.
+    """
+    tweet_id = _extract_tweet_id(tweet)
+    token = _generate_syndication_token(int(tweet_id))
+
+    url = "https://cdn.syndication.twimg.com/tweet-result"
+    params = {
+        "id": tweet_id,
+        "lang": "en",
+        "token": token,
+    }
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) "
+            "Chrome/124.0.0.0 Safari/537.36"
+        ),
+        "Accept": "*/*",
+        "Referer": "https://platform.twitter.com/",
+    }
+
+    # 1. Network / Timeout issues raise requests.RequestException directly
+    response = requests.get(url, params=params, headers=headers, timeout=timeout)
+
+    # 2. Twitter definitively says the tweet does not exist
+    if response.status_code == 404:
+        raise TweetNotFoundError(f"Tweet {tweet_id} not found, private, or deleted.")
+
+    # 3. Server errors (500, 502, 503) or rate limits (429) raise requests.HTTPError
+    response.raise_for_status()
+
+    data = response.json()
+
+    # 4. Empty payload confirmed by Twitter
+    if not data:
+        raise TweetNotFoundError(f"Tweet {tweet_id} returned an empty result.")
+
+    return data
+
+
+def is_tweet_alive(tweet: Union[str, int], timeout: int = 10) -> bool:
+    """
+    Check if a tweet is still publicly accessible.
+
+    - Returns True: Twitter confirmed the tweet exists and is public.
+    - Returns False: Twitter was queried successfully and confirmed it is deleted, private, or missing.
+    - Raises requests.RequestException / HTTPError: If the API could not be queried (e.g. network down, timeout, 5xx server error).
+    """
+    data = get_tweet_info(tweet, timeout=timeout)
+    print(data)
+
+    # Twitter API responded with 200 OK, but returned a tombstone object
+    return data.get("__typename") != "TweetTombstone"

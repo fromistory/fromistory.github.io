@@ -129,47 +129,46 @@ def parse_tweet(driver, folder, out_name, search):
     if out_path.exists():
         return True
 
-    print('Parsing tweet', search, out_path)
+    data = []
+    if utils.is_tweet_alive(search):
+        print('Parsing tweet', search, out_path)
 
-    if not search_twitter(driver, search):
-        print('Failed to search twitter')
-        breakpoint()
+        if not search_twitter(driver, search):
+            print('Failed to search twitter')
+            breakpoint()
 
-    time.sleep(SCROLL_PAUSE_TIME)  # Allow initial content to load
-    driver.execute_script("return document.body.scrollHeight")
-    time.sleep(SCROLL_PAUSE_TIME)
+        time.sleep(SCROLL_PAUSE_TIME)  # Allow initial content to load
+        driver.execute_script("return document.body.scrollHeight")
+        time.sleep(SCROLL_PAUSE_TIME)
 
-    with open("scroll_fast.js", "r") as f:
-        scroll_script = f.read()
-    driver.execute_script(scroll_script)
+        with open("scroll_fast.js", "r") as f:
+            scroll_script = f.read()
+        driver.execute_script(scroll_script)
 
-    last_size = 0
-    while True:
-        finished = driver.execute_script("return window.scroll_finished")
+        last_size = 0
+        while True:
+            finished = driver.execute_script("return window.scroll_finished")
+            data = driver.execute_script("return window.interceptedTwitterData;")
+            # print('Checking finished', finished, len(data))
+            if finished:
+                break
+
+            # print(data)
+
+            if last_size != len(data):
+                # print('NEW DATA', len(data))
+                last_size = len(data)
+
+            time.sleep(1)
+
         data = driver.execute_script("return window.interceptedTwitterData;")
-        # print('Checking finished', finished, len(data))
-        if finished:
-            break
-
-        # print(data)
-
-        if last_size != len(data):
-            # print('NEW DATA', len(data))
-            last_size = len(data)
-
-        time.sleep(1)
-
-    data = driver.execute_script("return window.interceptedTwitterData;")
-    if len(data) == 0:
-        return False
-
-    is_deleted = is_deleted_account(data[0])
-
-    # is_deleted_twt = is_deleted_tweet(data)
+        if len(data) == 0:
+            return False
+    else:
+        print('Tweet is dead, writing empty data', search, out_path)
 
     # x = '\n'.join([json.dumps(d) for d in data])
     # print(x)
-
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with open(out_path, 'w', encoding='utf-8') as out_file:
         # byte_size = len(x.encode('utf-8'))
@@ -185,8 +184,6 @@ def parse_tweet(driver, folder, out_name, search):
 
 
 def scrape_replies():
-    driver = setup_driver()
-
     # posts = utils.gather_all_posts_fast(skip_replies=True)
     posts = get_posts_with_replies()
 
@@ -203,7 +200,7 @@ def scrape_replies():
     deleted_auth = ['jwwithyou', 'Honeypow_jh']
 
     def is_valid_post(p):
-        if p.replies == 0:
+        if not p.replies or p.replies <= 0:
             return False
 
         if not p.has_media():
@@ -218,6 +215,9 @@ def scrape_replies():
         if p.author in deleted_auth:
             return False
 
+        if p.post_type == PostType.TWEET:
+            return False
+
         out_path = Path(f'json/replies/{p.post_id}.json')
         if out_path.exists():
             return False
@@ -225,6 +225,9 @@ def scrape_replies():
         return True
 
     reply_posts = [p for p in posts if is_valid_post(p)]
+    print('Reply posts remaining:', len(reply_posts))
+
+    driver = setup_driver()
 
     for i, p in enumerate(reply_posts):
         print('Parsing', i, '/', len(reply_posts))
@@ -301,6 +304,8 @@ if __name__ == '__main__':
     # scrape_by_author('Naz_981123')
     # scrape_by_author('Syonderella122')
     scrape_replies()
+    # print(utils.is_tweet_alive('1983913056091439207'))
+    # print(utils.is_tweet_alive('1841135078635917800'))
 
     # replies_by_auth = dict()
     # for p in get_posts_with_replies():

@@ -9,6 +9,7 @@ import twitter_utils as utils
 from scripts.twitter.post2 import Post2
 from scripts.twitter.post_store import PostStore
 
+SLEEP_TIME = 30.0
 DOWNLOAD_IMAGES = True
 DOWNLOAD_VIDEOS = True
 LOG_ONLY = False
@@ -160,9 +161,10 @@ def download_posts(posts: list[Post2]):
                 # continue
                 result = utils.download_file(image_url, image_path, image_data['post_date'])
 
-                if result != -1:
+                if result == 1:
                     log_downloaded_url(image_url)
-                else:
+                    time.sleep(SLEEP_TIME)
+                elif result == -1:
                     print(f"  -> FAILED to download. Logging to failed.txt")
                     with open('failed.txt', 'a', encoding='utf-8') as f:
                         f.write(

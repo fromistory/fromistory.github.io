@@ -144,12 +144,15 @@
     // ==========================================
     (async () => {
         try {
+            window.interceptedTwitterData = [];
+
             // Using originalFetch to avoid re-triggering our own fetch hook
             const response = await originalFetch(location.href, { credentials: "same-origin" });
             const html = await response.text();
 
             const results = [];
-            const marker = 'kind:"Result.Ok",value:';
+            // const marker = 'kind:"Result.Ok",value:';
+            const marker = 'kind:0,value:';
             let pos = 0;
 
             while ((pos = html.indexOf(marker, pos)) !== -1) {
@@ -174,6 +177,7 @@
                 try {
                     const jsonString = JSON.parse(html.slice(start, end + 1));
                     results.push(JSON.parse(jsonString));
+                    // console.log(`[Initial HTML] ${jsonString}`);
                 } catch (error) {
                     // Suppress individual chunk parse errors
                 }
